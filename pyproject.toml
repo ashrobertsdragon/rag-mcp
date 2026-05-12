@@ -7,7 +7,6 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "langchain>=1.1.0",
-    "langchain-postgres>=0.0.16",
     "langchain-text-splitters>=1.0.0",
     "mcp>=1.22.0",
     "pydantic-settings>=2.12.0",
@@ -22,6 +21,26 @@ google = [
 ]
 ollama = [
     "langchain-ollama>=1.0.1",
+]
+postgres = [
+    "langchain-postgres>=0.0.16",
+    "psycopg[binary]>=3.2.1",
+]
+qdrant = [
+    "langchain-qdrant>=0.1.0",
+]
+milvus = [
+    "langchain-milvus>=0.1.0",
+]
+chroma = [
+    "langchain-chroma>=0.1.0",
+]
+pinecone = [
+    "langchain-pinecone>=0.1.0",
+]
+mongodb = [
+    "langchain-mongodb>=0.1.0",
+    "pymongo>=4.6.0",
 ]
 
 [build-system]

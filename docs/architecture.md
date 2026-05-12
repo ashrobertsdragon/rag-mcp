@@ -2,7 +2,7 @@
 
 ## System Overview
 
-The Markdown RAG system is a Retrieval Augmented Generation (RAG) solution that ingests markdown files, stores them as embeddings in a PostgreSQL vector database, and provides semantic search capabilities through an MCP (Model Context Protocol) server.
+The Markdown RAG system is a Retrieval Augmented Generation (RAG) solution that ingests markdown files, stores them as embeddings in a pluggable vector database, and provides semantic search capabilities through an MCP (Model Context Protocol) server.
 
 ## Architecture Diagram
 
@@ -19,6 +19,14 @@ graph TB
         MCP_Server[FastMCP Server]
     end
 
+    subgraph "Vector Store Layer"
+        Adapter[VectorStoreAdapter Interface]
+        PGAdapter[Postgres Adapter]
+        QdrantAdapter[Qdrant Adapter]
+        ChromaAdapter[Chroma Adapter]
+        OtherAdapters[...]
+    end
+
     subgraph "Processing Layer"
         MDSplitter[Markdown Header Splitter]
         RecSplitter[Recursive Text Splitter]
@@ -33,7 +41,8 @@ graph TB
 
     subgraph "External Services"
         Gemini[Google Gemini API]
-        PGVector[PostgreSQL + pgvector]
+        Ollama[Ollama Local API]
+        DB[(Vector Database)]
     end
 
     CLI --> Main
@@ -45,13 +54,20 @@ graph TB
     RAG --> MDSplitter
     MDSplitter --> RecSplitter
     RecSplitter --> RateLimitedEmbed
-    RAG --> PGVector
+    RAG --> Adapter
+    Adapter --> PGAdapter
+    Adapter --> QdrantAdapter
+    Adapter --> ChromaAdapter
+    Adapter --> OtherAdapters
+    PGAdapter --> DB
+    QdrantAdapter --> DB
+    ChromaAdapter --> DB
 
     RateLimitedEmbed --> RateLimiter
     RateLimitedEmbed --> Gemini
+    RateLimitedEmbed --> Ollama
     RateLimiter --> TokenCounter
     RateLimiter --> UsageTracker
-    TokenCounter --> Gemini
 ```
 
 ## Component Architecture
@@ -61,26 +77,26 @@ graph LR
     subgraph "Core Components"
         A[MarkdownRAG]
         B[RateLimitedEmbeddings]
-        C[RateLimiter]
+        V[VectorStoreAdapter]
     end
 
-    subgraph "Data Models"
-        D[Command]
-        E[RagResponse]
-        F[ErrorResponse]
-    end
-
-    subgraph "Configuration"
-        G[Env Settings]
-        H[CLI Args]
+    subgraph "Adapters"
+        P[PostgresAdapter]
+        Q[QdrantAdapter]
+        C[ChromaAdapter]
+        M[MilvusAdapter]
+        Pi[PineconeAdapter]
+        Mo[MongoDBAdapter]
     end
 
     A --> B
-    B --> C
-    A --> E
-    A --> F
-    A --> G
-    H --> A
+    A --> V
+    V --> P
+    V --> Q
+    V --> C
+    V --> M
+    V --> Pi
+    V --> Mo
 ```
 
 ## Data Flow
@@ -93,29 +109,27 @@ sequenceDiagram
     participant CLI
     participant MarkdownRAG
     participant Splitters
-    participant RateLimiter
+    participant Adapter
     participant Gemini
-    participant PGVector
+    participant VectorDB
 
-    User->>CLI: uv run src/markdown_rag/main.py /docs --command ingest
+    User->>CLI: uv run markdown-rag /docs --command ingest
     CLI->>MarkdownRAG: ingest()
 
     loop For each markdown file
-        MarkdownRAG->>MarkdownRAG: Check if exists
+        MarkdownRAG->>Adapter: Check if exists (metadata)
+        Adapter->>VectorDB: Query existence
         alt Document already exists
             MarkdownRAG->>MarkdownRAG: Skip file
         else New document
-            MarkdownRAG->>Splitters: Split by headers
-            Splitters->>Splitters: Recursive split
-            Splitters->>RateLimiter: Request batch processing
-            RateLimiter->>RateLimiter: Calculate batch size
-            RateLimiter->>RateLimiter: Wait if needed
-            RateLimiter->>Gemini: Generate embeddings
-            Gemini->>PGVector: Store vectors + metadata
+            MarkdownRAG->>Splitters: Split text
+            Splitters->>Gemini: Generate embeddings
+            Gemini->>Adapter: Vector data
+            Adapter->>VectorDB: Store vectors + metadata
         end
     end
 
-    PGVector->>User: Ingestion complete
+    VectorDB->>User: Ingestion complete
 ```
 
 ### Query Flow
@@ -125,18 +139,18 @@ sequenceDiagram
     participant MCP_Client
     participant FastMCP
     participant MarkdownRAG
-    participant PGVector
-    participant RateLimiter
+    participant Adapter
+    participant VectorDB
     participant Gemini
 
     MCP_Client->>FastMCP: query("How to setup?")
     FastMCP->>MarkdownRAG: query(query_text)
-    MarkdownRAG->>RateLimiter: wait_if_needed(query_text)
-    RateLimiter->>RateLimiter: Check limits
-    RateLimiter->>Gemini: Embed query
+    MarkdownRAG->>Gemini: Embed query
     Gemini->>MarkdownRAG: Query embedding
-    MarkdownRAG->>PGVector: similarity_search()
-    PGVector->>MarkdownRAG: Relevant documents
+    MarkdownRAG->>Adapter: similarity_search()
+    Adapter->>VectorDB: k-NN Search
+    VectorDB->>Adapter: Results
+    Adapter->>MarkdownRAG: Relevant documents
     MarkdownRAG->>FastMCP: List[RagResponse]
     FastMCP->>MCP_Client: JSON response
 ```
@@ -189,8 +203,8 @@ graph TB
 
 | Layer               | Technology                           | Purpose                                |
 | ------------------- | ------------------------------------ | -------------------------------------- |
-| **Embeddings**      | Google Gemini (gemini-embedding-001) | Generate semantic embeddings from text |
-| **Vector Store**    | PostgreSQL + pgvector                | Store and search vector embeddings     |
+| **Embeddings**      | Google Gemini, Ollama                | Generate semantic embeddings from text |
+| **Vector Store**    | Postgres, Qdrant, Chroma, Milvus, Pinecone, MongoDB | Store and search vector embeddings     |
 | **Framework**       | LangChain                            | Document processing and RAG pipeline   |
 | **Server Protocol** | FastMCP                              | Model Context Protocol server          |
 | **Configuration**   | Pydantic Settings                    | Type-safe environment config           |
@@ -198,55 +212,32 @@ graph TB
 
 ## Key Design Patterns
 
-### 1. Rate Limiting with Sliding Window
+### 1. Adapter Pattern for Vector Stores
 
-The system uses a sophisticated sliding window algorithm to enforce API rate limits:
+The system decouples the core RAG logic from specific database implementations using a `VectorStoreAdapter` protocol. This allows:
+- **Plug-and-play backends**: Switch databases via configuration without changing core code.
+- **Lazy loading**: Driver libraries are only loaded for the active backend.
+- **Uniform interface**: Consistent metadata filtering and document management across providers.
 
-- **Dual window tracking**: Separate 60-second and 24-hour windows
-- **Token counting**: Counts tokens before making requests
-- **Batch optimization**: Calculates maximum safe batch sizes
-- **Smart waiting**: Only waits when necessary, with minimal delay
-
-### 2. Embeddings Wrapper Pattern
-
-`RateLimitedEmbeddings` wraps the Google Gemini embeddings model:
-
-- Transparent rate limiting
-- Automatic batching
-- Seamless integration with LangChain
-
-### 3. Document Deduplication
-
-Before ingesting documents, the system checks if they already exist:
-
-- Uses metadata-based queries
-- Prevents duplicate embeddings
-- Enables incremental updates
-
+### 2. Rate Limiting with Sliding Window
+...
 ### 4. Hierarchical Text Splitting
-
-Two-stage splitting strategy:
-
-1. **Markdown Header Splitter**: Splits on headers (##, ###, ####, #####)
-1. **Recursive Character Splitter**: Further splits large sections (2000 chars, 50 overlap)
-
-This preserves semantic boundaries while maintaining manageable chunk sizes.
-
+...
 ## Configuration
 
 ### Environment Variables
 
 | Variable                         | Default      | Required | Description                              |
 | -------------------------------- | ------------ | -------- | ---------------------------------------- |
+| `VECTOR_STORE`                  | `pgvector`   | No       | Backend: `pgvector`, `qdrant`, `chroma`, `milvus`, `pinecone`, `mongodb` |
 | `POSTGRES_USER`                  | `postgres`   | No       | PostgreSQL username                      |
-| `POSTGRES_PASSWORD`              | -            | **Yes**  | PostgreSQL password                      |
+| `POSTGRES_PASSWORD`              | -            | **Yes*** | PostgreSQL password (*if using pgvector) |
 | `POSTGRES_HOST`                  | `localhost`  | No       | PostgreSQL host                          |
 | `POSTGRES_PORT`                  | `5432`       | No       | PostgreSQL port                          |
-| `POSTGRES_DB`                    | `embeddings` | No       | Database name                            |
-| `GOOGLE_API_KEY`                 | -            | **Yes**  | Google Gemini API key                    |
+| `POSTGRES_DB`                    | `[engine]_embeddings` | No       | Database name                            |
+| `GOOGLE_API_KEY`                 | -            | **Yes*** | Google Gemini API key                    |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100`        | No       | Max API requests per minute              |
 | `RATE_LIMIT_REQUESTS_PER_DAY`    | `1000`       | No       | Max API requests per day                 |
-| `DISABLED_TOOLS`                 | -            | No       | Comma-separated list of tools to disable |
 
 ### Command Line Options
 

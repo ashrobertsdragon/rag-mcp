@@ -23,6 +23,17 @@ class EmbeddingEngine(StrEnum):
     OLLAMA = "ollama"
 
 
+class VectorStoreType(StrEnum):
+    """Vector store types for the RAG system."""
+
+    PGVECTOR = "pgvector"
+    QDRANT = "qdrant"
+    MILVUS = "milvus"
+    CHROMA = "chroma"
+    PINECONE = "pinecone"
+    MONGODB = "mongodb"
+
+
 class LogLevel(IntEnum):
     """Log levels for the RAG system."""
 
