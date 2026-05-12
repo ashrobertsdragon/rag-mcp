@@ -6,15 +6,13 @@ from pathlib import Path
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_postgres import PGVector
 from langchain_text_splitters import (
     MarkdownHeaderTextSplitter,
     RecursiveCharacterTextSplitter,
 )
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
 
 from markdown_rag.models import RagResponse
+from markdown_rag.vector_stores.base import VectorStoreAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -28,15 +26,11 @@ class MarkdownRAG:
         *,
         chunk_size: int = 2000,
         chunk_overlap: int = 50,
-        vector_store: PGVector,
-        embeddings_model: Embeddings,
-        session_factory: Callable[[], Session],
+        vector_store: VectorStoreAdapter,
     ):
         """Initialize the RAG system with a directory of markdown files."""
         self.vector_store = vector_store
-        self.embeddings_model = embeddings_model
         self.directory = directory
-        self._session_factory = session_factory
         logger.debug("Initializing markdown splitter")
         self._md_splitter = MarkdownHeaderTextSplitter(
             headers_to_split_on=[
@@ -72,26 +66,7 @@ class MarkdownRAG:
 
     def _document_exists(self, metadata: dict[str, str]) -> bool:
         """Check if documents with given metadata exist in vector store."""
-        with self._session_factory() as session:
-            collection = self.vector_store.get_collection(session)
-            filter_by = [
-                self.vector_store.EmbeddingStore.collection_id
-                == collection.uuid
-            ]
-
-            stmt = (
-                select(self.vector_store.EmbeddingStore.id)
-                .where(
-                    self.vector_store.EmbeddingStore.cmetadata.contains(
-                        metadata
-                    )
-                )
-                .filter(*filter_by)
-                .limit(1)
-            )
-
-            result = session.execute(stmt).first()
-            return result is not None
+        return self.vector_store.exists(metadata)
 
     def _add_document(self, filepath: Path, text: str) -> None:
         """Add a single document to the vector store."""
@@ -129,22 +104,7 @@ class MarkdownRAG:
 
     def list_documents(self) -> list[str]:
         """List all documents in the vector store."""
-        with self._session_factory() as session:
-            collection = self.vector_store.get_collection(session)
-            stmt = (
-                select(
-                    self.vector_store.EmbeddingStore.cmetadata[
-                        "filename"
-                    ].astext
-                )
-                .filter(
-                    self.vector_store.EmbeddingStore.collection_id
-                    == collection.uuid
-                )
-                .distinct()
-            )
-            result = session.execute(stmt).all()
-            return sorted([row[0] for row in result if row[0]])
+        return self.vector_store.list_filenames()
 
     def refresh_document(self, filename: str) -> None:
         """Refresh a document in the vector store."""
@@ -161,22 +121,4 @@ class MarkdownRAG:
 
     def delete_document(self, filename: str) -> bool:
         """Delete a document from the vector store."""
-        with self._session_factory() as session:
-            collection = self.vector_store.get_collection(session)
-            stmt = (
-                delete(self.vector_store.EmbeddingStore)
-                .filter(
-                    self.vector_store.EmbeddingStore.collection_id
-                    == collection.uuid
-                )
-                .filter(
-                    self.vector_store.EmbeddingStore.cmetadata[
-                        "filename"
-                    ].astext
-                    == filename
-                )
-                .returning(self.vector_store.EmbeddingStore.id)
-            )
-            result = session.execute(stmt).scalars().all()
-            session.commit()
-            return len(result) > 0
+        return self.vector_store.delete_filename(filename)

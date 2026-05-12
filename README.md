@@ -5,10 +5,10 @@ A Retrieval Augmented Generation (RAG) system for markdown documentation with in
 ## Features
 
 - **Semantic Search**: Vector-based similarity search using Google Gemini or Ollama embeddings
+- **Pluggable Vector Stores**: Support for PostgreSQL, Qdrant, Chroma, Milvus, Pinecone, and MongoDB
 - **Markdown-Aware Chunking**: Intelligent document splitting that preserves semantic boundaries
 - **Rate Limiting**: Sophisticated sliding window algorithm with token counting and batch optimization
 - **MCP Server**: Model Context Protocol server for AI assistant integration
-- **PostgreSQL Vector Store**: Scalable storage using pgvector extension
 - **Incremental Updates**: Smart deduplication prevents reprocessing existing documents
 - **Production Ready**: Type-safe configuration, comprehensive logging, and error handling
 
@@ -16,25 +16,25 @@ A Retrieval Augmented Generation (RAG) system for markdown documentation with in
 
 ```bash
 git clone https://github.com/yourusername/markdown-rag.git
+cd markdown-rag
+uv sync --all-extras  # Install all optional dependencies
+# OR install specific ones
+uv sync --extra google --extra postgres
 ```
 
 ## Prerequisites
 
 - Python 3.11+
-- PostgreSQL 12+ with [pgvector extension installed](https://github.com/pgvector/pgvector#installation)
+- A supported Vector Store (see [Vector Stores Documentation](docs/vector-stores.md))
 - Google Gemini API key (if using Google embeddings)
 - Ollama (if using local embeddings)
 - MCP-compatible client (Claude Desktop, Cline, etc.)
 
 ## Quick Start
 
-### 1. (Optional) Set Up PostgreSQL
+### 1. (Optional) Set Up a Vector Store
 
-```bash
-createdb embeddings
-```
-
-If you do not create a database, the tool will create one for you. The pgvector extension will be automatically enabled when you first run the tool.
+By default, the system uses PostgreSQL with pgvector. See [Vector Stores Documentation](docs/vector-stores.md) for setup and configuration of other providers like Qdrant or Chroma.
 
 ### 2. Ingest Documents
 
@@ -158,8 +158,9 @@ DISABLED_TOOLS=delete_document,update_document,refresh_index
 
 | Variable                         | Default      | Required | Description                              |
 | -------------------------------- | ------------ | -------- | ---------------------------------------- |
+| `VECTOR_STORE`                  | `pgvector`   | No       | Backend: `pgvector`, `qdrant`, `chroma`, `milvus`, `pinecone`, `mongodb` |
 | `POSTGRES_USER`                  | `postgres`   | No       | PostgreSQL username                      |
-| `POSTGRES_PASSWORD`              | -            | **Yes**  | PostgreSQL password                      |
+| `POSTGRES_PASSWORD`              | -            | **Yes*** | PostgreSQL password (*if using pgvector) |
 | `POSTGRES_HOST`                  | `localhost`  | No       | PostgreSQL host                          |
 | `POSTGRES_PORT`                  | `5432`       | No       | PostgreSQL port                          |
 | `POSTGRES_DB`                    | `[engine]_embeddings` | No       | Database name                            |
@@ -348,11 +349,10 @@ test: add tests
 chore: update dependencies
 ```
 
-## TODOS
+## TODOs
 
 - Management of embeddings store via MCP tool.
 - Add support for other embeddings models.
-- Add support for other vector stores.
 
 ## License
 

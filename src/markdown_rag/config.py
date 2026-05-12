@@ -17,7 +17,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from markdown_rag.models import Command, EmbeddingEngine, LogLevel
+from markdown_rag.models import Command, EmbeddingEngine, LogLevel, VectorStoreType
 
 
 class Env(BaseSettings):
@@ -25,11 +25,33 @@ class Env(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore")
 
+    VECTOR_STORE: VectorStoreType = Field(default=VectorStoreType.PGVECTOR)
+
     POSTGRES_USER: str = Field(default="postgres")
     POSTGRES_PASSWORD: SecretStr = Field(default=...)
     POSTGRES_HOST: str = Field(default="localhost")
     POSTGRES_PORT: str = Field(default="5432")
     POSTGRES_DB: str | None = Field(default=None)
+
+    QDRANT_URL: str | None = Field(default=None)
+    QDRANT_API_KEY: SecretStr | None = Field(default=None)
+    QDRANT_LOCATION: str | None = Field(default=None)
+    QDRANT_PATH: str | None = Field(default=None)
+
+    MILVUS_URI: str = Field(default="http://localhost:19530")
+    MILVUS_USER: str | None = Field(default=None)
+    MILVUS_PASSWORD: SecretStr | None = Field(default=None)
+    MILVUS_TOKEN: SecretStr | None = Field(default=None)
+    MILVUS_DB_NAME: str = Field(default="default")
+
+    CHROMA_PATH: str | None = Field(default=None)
+
+    PINECONE_API_KEY: SecretStr | None = Field(default=None)
+    PINECONE_INDEX_NAME: str | None = Field(default=None)
+
+    MONGODB_URI: str | None = Field(default=None)
+    MONGODB_DB_NAME: str = Field(default="rag_db")
+    MONGODB_COLLECTION_NAME: str = Field(default="embeddings")
 
     DISABLED_TOOLS: list[str] = Field(
         default_factory=list,
